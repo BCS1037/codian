@@ -10,6 +10,7 @@ import {
 describe('CodexBinaryLocator', () => {
   let tempDir: string;
   const originalHome = process.env.HOME;
+  const originalPath = process.env.PATH;
 
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-binary-locator-'));
@@ -21,6 +22,11 @@ describe('CodexBinaryLocator', () => {
       delete process.env.HOME;
     } else {
       process.env.HOME = originalHome;
+    }
+    if (originalPath === undefined) {
+      delete process.env.PATH;
+    } else {
+      process.env.PATH = originalPath;
     }
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
@@ -64,6 +70,55 @@ describe('CodexBinaryLocator', () => {
     fs.writeFileSync(path.join(appDir, 'codex'), '');
 
     expect(findCodexBinaryPath(explicitDir, 'darwin')).toBe(explicitBinary);
+  });
+
+  it.each(['user', 'system'] as const)('finds the nested CLI in the %s ChatGPT app', location => {
+    process.env.HOME = tempDir;
+    process.env.PATH = tempDir;
+    const appDir = path.join(
+      tempDir, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli',
+      'CodexCLI.app', 'Contents', 'MacOS',
+    );
+    const fixture = path.join(appDir, 'codex');
+    const bundled = location === 'user'
+      ? fixture
+      : '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(fixture, '', { mode: 0o755 });
+    const realStat = fs.statSync.bind(fs);
+    jest.spyOn(jest.requireActual<typeof fs>('fs'), 'statSync').mockImplementation(candidate => {
+      if (candidate !== bundled) throw new Error('File is absent from the fixture');
+      return realStat(fixture);
+    });
+
+    expect(resolveCodexCliPath(undefined, undefined, '', { hostPlatform: 'darwin' })).toBe(bundled);
+  });
+
+  it('keeps the inherited PATH ahead of the ChatGPT bundle fallback', () => {
+    process.env.HOME = tempDir;
+    const binDir = path.join(tempDir, 'bin');
+    const pathBinary = path.join(binDir, 'codex');
+    const bundled = path.join(
+      tempDir, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli',
+      'CodexCLI.app', 'Contents', 'MacOS', 'codex',
+    );
+    for (const binary of [pathBinary, bundled]) {
+      fs.mkdirSync(path.dirname(binary), { recursive: true });
+      fs.writeFileSync(binary, '', { mode: 0o755 });
+    }
+    const realStat = fs.statSync.bind(fs);
+    jest.spyOn(jest.requireActual<typeof fs>('fs'), 'statSync').mockImplementation(candidate => {
+      if (candidate !== pathBinary && candidate !== bundled) throw new Error('File is absent from the fixture');
+      return realStat(candidate);
+    });
+    process.env.PATH = binDir;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+    try {
+      expect(resolveCodexCliPath(undefined, undefined, '')).toBe(pathBinary);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
   });
 
   it('prefers a user-local Codex binary before generic Unix PATH auto-detection', () => {

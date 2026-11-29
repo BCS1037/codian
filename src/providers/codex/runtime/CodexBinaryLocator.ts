@@ -39,7 +39,16 @@ export function findCodexBinaryPath(
     return preferredBinary;
   }
 
-  return findCliBinaryPath('codex', additionalPath, platform);
+  const pathBinary = findCliBinaryPath('codex', additionalPath, platform);
+  if (pathBinary || platform !== 'darwin') {
+    return pathBinary;
+  }
+
+  const bundleDir = 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS';
+  return findCodexBinaryInDirs([
+    path.join(getHomeDir(), 'Applications', bundleDir),
+    path.join('/Applications', bundleDir),
+  ], platform);
 }
 
 function getCodexBinaryNames(platform: NodeJS.Platform): string[] {
