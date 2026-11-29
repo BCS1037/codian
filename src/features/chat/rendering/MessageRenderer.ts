@@ -521,9 +521,12 @@ export class MessageRenderer {
       }
     }
 
-    // Render response duration footer (skip when message contains a compaction boundary)
-    const hasCompactBoundary = msg.contentBlocks?.some(b => b.type === 'context_compacted');
-    if (msg.durationSeconds && msg.durationSeconds > 0 && !hasCompactBoundary) {
+    const blocks = msg.contentBlocks ?? [];
+    const lastCompaction = blocks.findLastIndex(block => block.type === 'context_compacted');
+    const hasResponse = lastCompaction < 0 || blocks.slice(lastCompaction + 1)
+      .some(block => block.type === 'text' && block.content.trim());
+    if (msg.durationSeconds && msg.durationSeconds > 0 && hasResponse
+      && !msg.isInterrupt && !hadLegacyInterruptIndicator) {
       const flavorWord = msg.durationFlavorWord || 'Baked';
       const footerEl = contentEl.createDiv({ cls: 'codian-response-footer' });
       footerEl.createSpan({
