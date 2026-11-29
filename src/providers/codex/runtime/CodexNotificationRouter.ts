@@ -4,6 +4,7 @@ import { extractCodexUserVisibleText, joinCodexUserTextParts } from '../codexUse
 import { stripCodexMemoryCitationMarkup } from '../normalization/CodexMemoryCitation';
 import {
   appendCodexCommandOutput,
+  decodeCodexExecEnvelope,
   extractCodexExecCellId,
   isCodexToolOutputError,
   normalizeCodexToolCall,
@@ -95,6 +96,7 @@ export class CodexNotificationRouter {
   private wrappedCommandOutputByCallId = new Map<string, string>();
   private wrappedWaitCallsByCallId = new Map<string, WrappedWaitCall>();
   private suppressedRawCallIds = new Set<string>();
+  private suppressedWrappedCellIds = new Set<string>();
   private fileChangeInputsById = new Map<string, Record<string, unknown>>();
   private unmatchedRawCommands: RawCommandProjection[] = [];
   private unmatchedCanonicalCommands: CanonicalCommandProjection[] = [];
@@ -174,6 +176,7 @@ export class CodexNotificationRouter {
     this.wrappedCommandOutputByCallId.clear();
     this.wrappedWaitCallsByCallId.clear();
     this.suppressedRawCallIds.clear();
+    this.suppressedWrappedCellIds.clear();
     this.fileChangeInputsById.clear();
     this.unmatchedRawCommands = [];
     this.unmatchedCanonicalCommands = [];
@@ -200,6 +203,7 @@ export class CodexNotificationRouter {
     this.wrappedCommandOutputByCallId.clear();
     this.wrappedWaitCallsByCallId.clear();
     this.suppressedRawCallIds.clear();
+    this.suppressedWrappedCellIds.clear();
     this.fileChangeInputsById.clear();
     this.unmatchedRawCommands = [];
     this.unmatchedCanonicalCommands = [];
@@ -471,6 +475,10 @@ export class CodexNotificationRouter {
     const rawArguments = parseRawArguments(item);
     if (rawName === 'wait') {
       const cellId = readCodexExecCellIdArgument(rawArguments);
+      if (cellId && this.suppressedWrappedCellIds.delete(cellId)) {
+        this.suppressedRawCallIds.add(callId);
+        return;
+      }
       const commandCallId = cellId
         ? this.wrappedCommandCallIdsByCellId.get(cellId)
         : undefined;
@@ -501,6 +509,30 @@ export class CodexNotificationRouter {
       this.suppressedRawCallIds.add(callId);
       this.resetAssistantSegmentText();
       return;
+    }
+
+    if (rawName === 'exec') {
+      const decodedCalls = decodeCodexExecEnvelope(parseRawArguments(item));
+      const expectedCalls = decodedCalls?.filter(call => (
+        call.name !== 'write_stdin' || !isSilentWriteStdinInput(call.input)
+      ));
+      if (expectedCalls?.length === 0) {
+        this.suppressedRawCallIds.add(callId);
+        return;
+      }
+      if (
+        decodedCalls
+        && expectedCalls
+        && expectedCalls.length === 1
+        && expectedCalls.length < decodedCalls.length
+      ) {
+        this.immediateRawOutputCallIds.add(callId);
+        const [expectedCall] = expectedCalls;
+        if (expectedCall) {
+          this.emitRawToolUse(callId, expectedCall.name, item, expectedCall.input);
+        }
+        return;
+      }
     }
 
     // Raw custom output is terminal unless a canonical dynamic-tool completion also arrives.
@@ -575,7 +607,13 @@ export class CodexNotificationRouter {
       return;
     }
 
+    const rawOutput = item.output;
+    const rawOutputText = stringifyCodexToolOutput(rawOutput);
     if (this.suppressedRawCallIds.delete(callId)) {
+      const execCellId = extractCodexExecCellId(rawOutputText);
+      if (execCellId) {
+        this.suppressedWrappedCellIds.add(execCellId);
+      }
       return;
     }
 
@@ -584,8 +622,6 @@ export class CodexNotificationRouter {
       return;
     }
 
-    const rawOutput = item.output;
-    const rawOutputText = stringifyCodexToolOutput(rawOutput);
     const content = normalizeRawToolOutput(
       normalizedName,
       rawOutput,

@@ -702,6 +702,131 @@ describe('CodexNotificationRouter', () => {
       expect(chunks[chunks.length - 1]).toEqual({ type: 'done' });
     });
 
+    it('hides script-wrapped empty write_stdin polls and their cell waits', () => {
+      router.beginTurn({ isPlanTurn: false });
+      const notify = (item: Record<string, unknown>) => router.handleNotification('rawResponseItem/completed', {
+        threadId: 't1',
+        turnId: 'turn1',
+        item,
+      });
+
+      notify({
+        type: 'custom_tool_call',
+        name: 'exec',
+        call_id: 'poll1',
+        input: 'text(await tools.write_stdin({session_id:40281,chars:"",yield_time_ms:1000}));\n',
+      });
+      notify({
+        type: 'custom_tool_call_output',
+        call_id: 'poll1',
+        output: [
+          { type: 'input_text', text: 'Script completed\nWall time 5.0 seconds\nOutput:\n' },
+          { type: 'input_text', text: '{"session_id":40281,"output":""}' },
+        ],
+      });
+      notify({
+        type: 'custom_tool_call',
+        name: 'exec',
+        call_id: 'poll2',
+        input: 'text(await tools.write_stdin({session_id:40281,chars:"",yield_time_ms:60000}));\n',
+      });
+      notify({
+        type: 'custom_tool_call_output',
+        call_id: 'poll2',
+        output: 'Script running with cell ID 3\nWall time 31.0 seconds\nOutput:\n',
+      });
+      notify({
+        type: 'function_call',
+        name: 'wait',
+        call_id: 'wait1',
+        arguments: '{"cell_id":"3"}',
+      });
+      notify({
+        type: 'function_call_output',
+        call_id: 'wait1',
+        output: [
+          { type: 'input_text', text: 'Script completed\nWall time 9.0 seconds\nOutput:\n' },
+          { type: 'input_text', text: '{"exit_code":0,"output":"done\\\n"}' },
+        ],
+      });
+      router.handleNotification('turn/completed', {
+        threadId: 't1',
+        turn: { id: 'turn1', items: [], status: 'completed', error: null },
+      });
+
+      expect(chunks.filter(chunk => chunk.type.startsWith('tool'))).toEqual([]);
+    });
+
+    it('filters an empty poll from an exec envelope with one real command', () => {
+      router.beginTurn({ isPlanTurn: false });
+      router.handleNotification('rawResponseItem/completed', {
+        threadId: 't1',
+        turnId: 'turn1',
+        item: {
+          type: 'custom_tool_call',
+          name: 'exec',
+          call_id: 'mixed_exec',
+          input: [
+            'const poll = await tools.write_stdin({session_id:40281,chars:"",yield_time_ms:1000});',
+            'text(poll.output);',
+            'const command = await tools.exec_command({cmd:"pwd",workdir:"/vault"});',
+            'text(command.output);',
+          ].join('\n'),
+        },
+      });
+      router.handleNotification('rawResponseItem/completed', {
+        threadId: 't1',
+        turnId: 'turn1',
+        item: {
+          type: 'custom_tool_call_output',
+          call_id: 'mixed_exec',
+          output: [
+            { type: 'input_text', text: 'Script completed\nWall time 5.0 seconds\nOutput:\n' },
+            { type: 'input_text', text: '{"session_id":40281,"output":""}' },
+            { type: 'input_text', text: '/vault\n' },
+          ],
+        },
+      });
+
+      expect(chunks).toContainEqual({
+        type: 'tool_use',
+        id: 'mixed_exec',
+        name: 'Bash',
+        input: { command: 'pwd' },
+      });
+      expect(chunks).not.toContainEqual(expect.objectContaining({ name: 'write_stdin' }));
+    });
+
+    it('keeps non-empty write_stdin calls inside exec envelopes visible', () => {
+      router.beginTurn({ isPlanTurn: false });
+      router.handleNotification('rawResponseItem/completed', {
+        threadId: 't1',
+        turnId: 'turn1',
+        item: {
+          type: 'custom_tool_call',
+          name: 'exec',
+          call_id: 'exec_stdin_input',
+          input: 'text(await tools.write_stdin({session_id:40281,chars:"yes"}));',
+        },
+      });
+      router.handleNotification('rawResponseItem/completed', {
+        threadId: 't1',
+        turnId: 'turn1',
+        item: {
+          type: 'custom_tool_call_output',
+          call_id: 'exec_stdin_input',
+          output: 'Script completed\nWall time 0.1 seconds\nOutput:\nInput sent.',
+        },
+      });
+
+      expect(chunks).toContainEqual({
+        type: 'tool_use',
+        id: 'exec_stdin_input',
+        name: 'write_stdin',
+        input: { session_id: 40281, chars: 'yes' },
+      });
+    });
+
     it('keeps yielded exec envelopes running until their wait call completes', () => {
       router.beginTurn({ isPlanTurn: false });
 
