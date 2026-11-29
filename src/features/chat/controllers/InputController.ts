@@ -1791,6 +1791,7 @@ export class InputController {
       input,
       (inline) => { this.pendingAskInline = inline; },
       signal,
+      { title: typeof input.title === 'string' ? input.title : undefined },
     ));
   }
 

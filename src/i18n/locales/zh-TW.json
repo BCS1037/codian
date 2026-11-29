@@ -450,6 +450,13 @@
       "mode": "傳遞方式",
       "modeSteer": "插入進行中的輪次",
       "modeInterrupt": "中斷目前工作"
+    },
+    "mcpElicitation": {
+      "title": "MCP 確認",
+      "question": "MCP 伺服器：{serverName}\n\n{message}",
+      "cancel": "取消",
+      "decline": "拒絕",
+      "allow": "允許"
     }
   },
   "settings": {

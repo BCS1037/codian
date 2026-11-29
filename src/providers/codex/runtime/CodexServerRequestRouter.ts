@@ -15,6 +15,8 @@ import type {
   FileChangeApprovalDecision,
   FileChangeApprovalRequest,
   FileChangeApprovalResponse,
+  McpElicitationRequest,
+  McpElicitationResponse,
   PermissionsApprovalRequest,
   PermissionsApprovalResponse,
   RequestId,
@@ -30,6 +32,8 @@ export class CodexServerRequestRouter {
   private askUserAbortController: AbortController | null = null;
   private pendingAskUserRequestId: RequestId | null = null;
   private pendingAskUserThreadId: string | null = null;
+  private pendingMcpElicitationRequests = new Map<RequestId, PendingMcpElicitation>();
+  private activeTurnValidator: ((threadId: string, turnId: string) => boolean) | null = null;
   private dynamicToolRegistry: CodexDynamicToolRegistry | null = null;
   private toolBlockedCallback: ((itemId: string) => void) | null = null;
 
@@ -39,6 +43,10 @@ export class CodexServerRequestRouter {
 
   setAskUserCallback(callback: AskUserQuestionCallback | null): void {
     this.askUserCallback = callback;
+  }
+
+  setActiveTurnValidator(validator: ((threadId: string, turnId: string) => boolean) | null): void {
+    this.activeTurnValidator = validator;
   }
 
   setDynamicToolRegistry(registry: CodexDynamicToolRegistry | null): void {
@@ -71,6 +79,9 @@ export class CodexServerRequestRouter {
 
       case 'item/tool/requestUserInput':
         return this.handleUserInputRequest(requestId, params as UserInputRequest);
+
+      case 'mcpServer/elicitation/request':
+        return this.handleMcpElicitationRequest(requestId, params);
 
       case 'item/tool/call':
         return this.handleDynamicToolCall(params as DynamicToolCallParams);
@@ -206,23 +217,32 @@ export class CodexServerRequestRouter {
   }
 
   abortPendingAskUser(requestId?: RequestId, threadId?: string): boolean {
-    if (!this.askUserAbortController) {
-      return false;
+    let aborted = false;
+    for (const [pendingRequestId, pending] of this.pendingMcpElicitationRequests) {
+      if (requestId !== undefined && requestId !== pendingRequestId) continue;
+      if (threadId !== undefined && threadId !== pending.threadId) continue;
+      pending.controller.abort();
+      this.pendingMcpElicitationRequests.delete(pendingRequestId);
+      aborted = true;
     }
 
-    if (requestId !== undefined && requestId !== this.pendingAskUserRequestId) {
-      return false;
+    if (this.askUserAbortController) {
+      if (requestId !== undefined && requestId !== this.pendingAskUserRequestId) {
+        return aborted;
+      }
+
+      if (threadId !== undefined && threadId !== this.pendingAskUserThreadId) {
+        return aborted;
+      }
+
+      this.askUserAbortController.abort();
+      this.askUserAbortController = null;
+      this.pendingAskUserRequestId = null;
+      this.pendingAskUserThreadId = null;
+      aborted = true;
     }
 
-    if (threadId !== undefined && threadId !== this.pendingAskUserThreadId) {
-      return false;
-    }
-
-    this.askUserAbortController.abort();
-    this.askUserAbortController = null;
-    this.pendingAskUserRequestId = null;
-    this.pendingAskUserThreadId = null;
-    return true;
+    return aborted;
   }
 
   private async handleUserInputRequest(
@@ -230,6 +250,7 @@ export class CodexServerRequestRouter {
     params: UserInputRequest,
   ): Promise<UserInputResponse> {
     if (!this.askUserCallback) return { answers: {} };
+    if (this.pendingMcpElicitationRequests.size > 0) return { answers: {} };
 
     const questions = params.questions ?? [];
     const input: Record<string, unknown> = { questions };
@@ -256,6 +277,116 @@ export class CodexServerRequestRouter {
 
     return { answers };
   }
+
+  private async handleMcpElicitationRequest(
+    requestId: RequestId | undefined,
+    params: unknown,
+  ): Promise<McpElicitationResponse> {
+    if (requestId === undefined || !isMcpElicitationRequest(params) || params.turnId === null) {
+      return { action: 'cancel', content: null };
+    }
+    if (params.mode === 'url' || !isEmptyConfirmationSchema(params.requestedSchema)) {
+      return { action: 'decline', content: null };
+    }
+    const askUser = this.askUserCallback;
+    const activeTurnValidator = this.activeTurnValidator;
+    if (
+      !askUser
+      || !activeTurnValidator
+      || this.pendingMcpElicitationRequests.size > 0
+      || this.askUserAbortController !== null
+    ) {
+      return { action: 'cancel', content: null };
+    }
+
+    let pending: PendingMcpElicitation | undefined;
+    try {
+      if (!activeTurnValidator(params.threadId, params.turnId)) {
+        return { action: 'cancel', content: null };
+      }
+
+      pending = { threadId: params.threadId, turnId: params.turnId, controller: new AbortController() };
+      this.pendingMcpElicitationRequests.set(requestId, pending);
+
+      const answers = await askUser({
+        title: t('chat.mcpElicitation.title'),
+        questions: [{
+          id: MCP_ELICITATION_QUESTION_ID,
+          header: params.serverName,
+          question: t('chat.mcpElicitation.question', {
+            serverName: params.serverName,
+            message: params.message,
+          }),
+          options: [
+            { label: t('chat.mcpElicitation.cancel'), description: '', value: 'cancel' },
+            { label: t('chat.mcpElicitation.decline'), description: '', value: 'decline' },
+            { label: t('chat.mcpElicitation.allow'), description: '', value: 'accept' },
+          ],
+          multiSelect: false,
+          isOther: false,
+          isSecret: false,
+        }],
+      }, pending.controller.signal);
+
+      if (
+        pending.controller.signal.aborted
+        || this.pendingMcpElicitationRequests.get(requestId) !== pending
+        || !activeTurnValidator(params.threadId, params.turnId)
+        || !isPlainRecord(answers)
+        || Object.keys(answers).length !== 1
+        || typeof answers[MCP_ELICITATION_QUESTION_ID] !== 'string'
+      ) {
+        return { action: 'cancel', content: null };
+      }
+
+      const answer = answers[MCP_ELICITATION_QUESTION_ID];
+      if (answer === 'accept') return { action: 'accept', content: {} };
+      if (answer === 'decline') return { action: 'decline', content: null };
+      return { action: 'cancel', content: null };
+    } catch {
+      return { action: 'cancel', content: null };
+    } finally {
+      if (pending && this.pendingMcpElicitationRequests.get(requestId) === pending) {
+        this.pendingMcpElicitationRequests.delete(requestId);
+      }
+    }
+  }
+}
+
+const MCP_ELICITATION_QUESTION_ID = 'codex-mcp-elicitation-confirmation';
+const EMPTY_CONFIRMATION_SCHEMA_KEYS = new Set([
+  'type', 'properties', 'required', 'additionalProperties',
+]);
+
+interface PendingMcpElicitation {
+  threadId: string;
+  turnId: string;
+  controller: AbortController;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function isMcpElicitationRequest(value: unknown): value is McpElicitationRequest {
+  return isPlainRecord(value)
+    && typeof value.threadId === 'string' && value.threadId.length > 0
+    && (value.turnId === null || (typeof value.turnId === 'string' && value.turnId.length > 0))
+    && typeof value.serverName === 'string' && value.serverName.trim().length > 0
+    && typeof value.message === 'string'
+    && (value.mode === 'form' || value.mode === 'openai/form' || value.mode === 'url');
+}
+
+function isEmptyConfirmationSchema(value: unknown): boolean {
+  return isPlainRecord(value)
+    && Object.keys(value).every(key => EMPTY_CONFIRMATION_SCHEMA_KEYS.has(key))
+    && value.type === 'object'
+    && isPlainRecord(value.properties)
+    && Object.keys(value.properties).length === 0
+    && (!('required' in value) || (Array.isArray(value.required) && value.required.length === 0))
+    && (!('additionalProperties' in value) || typeof value.additionalProperties === 'boolean');
 }
 
 function describeCommandApproval(params: CommandApprovalRequest): string {

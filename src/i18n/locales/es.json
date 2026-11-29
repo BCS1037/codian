@@ -450,6 +450,13 @@
       "mode": "Entrega",
       "modeSteer": "Dirigir el turno en curso",
       "modeInterrupt": "Interrumpir el trabajo actual"
+    },
+    "mcpElicitation": {
+      "title": "Confirmación MCP",
+      "question": "Servidor MCP: {serverName}\n\n{message}",
+      "cancel": "Cancelar",
+      "decline": "Rechazar",
+      "allow": "Permitir"
     }
   },
   "settings": {

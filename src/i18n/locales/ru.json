@@ -450,6 +450,13 @@
       "mode": "Доставка",
       "modeSteer": "Добавить в текущий ход",
       "modeInterrupt": "Прервать текущую работу"
+    },
+    "mcpElicitation": {
+      "title": "Подтверждение MCP",
+      "question": "MCP-сервер: {serverName}\n\n{message}",
+      "cancel": "Отменить",
+      "decline": "Отклонить",
+      "allow": "Разрешить"
     }
   },
   "settings": {
