@@ -2619,6 +2619,46 @@ describe('InputController - Message Queue', () => {
       jest.spyOn(performance, 'now').mockRestore();
     });
 
+    it.each([
+      { name: 'completed answer', input: 'continue', output: 'Finished', expected: 5 },
+      { name: 'manual compaction', input: '/compact', output: 'Compacted', expected: undefined },
+      { name: 'boundary only', input: 'continue', output: '', expected: undefined },
+      { name: 'failed answer', input: 'continue', output: 'Partial', expected: undefined },
+      { name: 'cancelled answer', input: 'continue', output: 'Partial', expected: undefined },
+    ])('records elapsed time only for a completed answer after compaction ($name)', async ({
+      name, input, output, expected,
+    }) => {
+      deps = createSendableDeps();
+      const clock = jest.spyOn(performance, 'now').mockReturnValue(6000).mockReturnValueOnce(1000);
+      (deps as any).mockAgentService.query.mockReturnValue(createMockStream([
+        { type: 'context_compacted' },
+        ...(output ? [{ type: 'text' as const, content: output }] : []),
+        ...(name === 'failed answer' ? [{ type: 'error' as const, content: 'Response failed' }] : []),
+        { type: 'done' },
+      ]));
+      (deps.streamController.handleStreamChunk as jest.Mock).mockImplementation(async (chunk, message) => {
+        if (chunk.type === 'context_compacted') {
+          message.contentBlocks.push({ type: 'context_compacted' });
+        } else if (chunk.type === 'text') {
+          message.content += chunk.content;
+          deps.state.currentTextContent += chunk.content;
+          if (name === 'cancelled answer') {
+            deps.state.cancelRequested = true;
+          }
+        }
+      });
+
+      deps.getInputEl().value = input;
+      try {
+        await new InputController(deps).sendMessage();
+        const assistant = deps.state.messages.find(message => message.role === 'assistant');
+        expect(assistant).toBeDefined();
+        expect(assistant?.durationSeconds).toBe(expected);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it('should sync to the true bottom after response completion UI updates', async () => {
       const messagesEl = createMockEl();
       messagesEl.scrollTop = 120;

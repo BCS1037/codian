@@ -839,6 +839,36 @@ describe('MessageRenderer', () => {
     expect(durationSpan.textContent).toContain('1m 5s');
   });
 
+  it.each([
+    { output: 'Finished after compaction', interrupted: false, showsDuration: true },
+    { output: '', interrupted: false, showsDuration: false },
+    { output: 'Interrupted after compaction', interrupted: true, showsDuration: false },
+  ])('renders replayed duration only for a completed response after compaction ($output)', ({
+    output, interrupted, showsDuration,
+  }) => {
+    const messagesEl = createMockEl();
+    const { renderer } = createRenderer(messagesEl);
+    jest.spyOn(renderer, 'renderContent').mockResolvedValue(undefined);
+
+    renderer.renderStoredMessage({
+      id: 'm1',
+      role: 'assistant',
+      content: '',
+      timestamp: Date.now(),
+      contentBlocks: [
+        { type: 'text', content: 'Text before compaction' },
+        { type: 'context_compacted' },
+        ...(output ? [{ type: 'text' as const, content: output }] : []),
+      ],
+      durationSeconds: 65,
+      isInterrupt: interrupted,
+    });
+
+    const contentEl = messagesEl.children[0].children[0];
+    const footer = contentEl.children.find((child: any) => child.hasClass('codian-response-footer'));
+    expect(footer?.children[0].textContent?.includes('1m 5s') ?? false).toBe(showsDuration);
+  });
+
   it('does not render footer when durationSeconds is 0', () => {
     const messagesEl = createMockEl();
     const { renderer } = createRenderer(messagesEl);

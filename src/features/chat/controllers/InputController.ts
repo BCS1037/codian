@@ -528,6 +528,8 @@ export class InputController {
     let wasInvalidated = false;
     let didEnqueueToSdk = false;
     let planCompleted = false;
+    let compactionResponse: 'none' | 'pending' | 'answered' = 'none';
+    let didFailResponse = false;
 
     // Lazy initialization: ensure service is ready before first query
     if (this.deps.ensureServiceInitialized) {
@@ -646,6 +648,17 @@ export class InputController {
           break;
         }
 
+        if (chunk.type === 'user_message_start' && this.sawInitialProviderUserMessage) {
+          compactionResponse = 'none';
+          didFailResponse = false;
+        } else if (chunk.type === 'context_compacted') {
+          compactionResponse = 'pending';
+        } else if (chunk.type === 'text' && compactionResponse === 'pending' && chunk.content.trim()) {
+          compactionResponse = 'answered';
+        } else if (chunk.type === 'error') {
+          didFailResponse = true;
+        }
+
         if (await this.handleProviderMessageBoundaryChunk(chunk)) {
           continue;
         }
@@ -656,6 +669,7 @@ export class InputController {
         );
       }
     } catch (error) {
+      didFailResponse = true;
       const errorMsg = error instanceof Error ? error.message : 'Unknown error';
       await streamController.appendText(`\n\n**Error:** ${errorMsg}`);
     } finally {
@@ -683,9 +697,9 @@ export class InputController {
         state.cancelRequested = false;
         this.restorePendingSteerMessageToQueue();
 
-        // Capture response duration before resetting state (skip for interrupted responses and compaction)
-        const hasCompactBoundary = finalAssistantMsg.contentBlocks?.some(b => b.type === 'context_compacted');
-        if (!didCancelThisTurn && !hasCompactBoundary) {
+        const completedAfterCompaction = compactionResponse === 'answered'
+          && !didFailResponse && !!finalAssistantMsg.content.trim();
+        if (!didCancelThisTurn && !isCompact && (compactionResponse === 'none' || completedAfterCompaction)) {
           const durationSeconds = state.responseStartTime
             ? Math.floor((performance.now() - state.responseStartTime) / 1000)
             : 0;
