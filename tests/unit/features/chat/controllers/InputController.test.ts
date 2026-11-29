@@ -2904,6 +2904,27 @@ describe('InputController - Message Queue', () => {
         .rejects.toThrow('Input container is detached from DOM');
     });
 
+    it('uses an explicit title for provider ask-user prompts', async () => {
+      const parentEl = createMockEl();
+      const inputContainerEl = createMockEl();
+      (inputContainerEl as any).parentElement = parentEl;
+      deps.getInputContainerEl = () => inputContainerEl as any;
+
+      controller = new InputController(deps);
+      const askPromise = controller.handleAskUserQuestion({
+        title: 'MCP confirmation',
+        questions: [{
+          id: 'confirmation',
+          question: 'Proceed?',
+          options: [{ label: 'Allow', value: 'allow' }],
+        }],
+      });
+
+      expect(parentEl.querySelector('.codian-ask-inline-title')?.textContent).toBe('MCP confirmation');
+      controller.dismissPendingApproval();
+      await expect(askPromise).resolves.toBeNull();
+    });
+
     it.each([
       ['Deny', 'deny'],
       ['Allow once', 'allow'],

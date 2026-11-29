@@ -1736,6 +1736,57 @@ describe('CodexChatRuntime', () => {
   });
 
   describe('serverRequest/resolved lifecycle', () => {
+    it('registers MCP elicitation and accepts it only for the active native turn', async () => {
+      const askUser = jest.fn().mockResolvedValue({
+        'codex-mcp-elicitation-confirmation': 'accept',
+      });
+      runtime.setAskUserQuestionCallback(askUser);
+      let staleResponse: unknown;
+      let acceptedResponse: unknown;
+
+      mockTransportRequest.mockImplementation(buildRequestHandler({
+        'thread/start': () => threadStartResponse('thread-mcp-elicitation'),
+        'turn/start': () => {
+          setTimeout(async () => {
+            const params = {
+              threadId: 'thread-mcp-elicitation',
+              turnId: 'turn-mcp-elicitation',
+              serverName: 'calendar',
+              mode: 'form',
+              message: 'Create this event?',
+              requestedSchema: { type: 'object', properties: {} },
+            };
+            staleResponse = await emitServerRequest('mcpServer/elicitation/request', 'mcp-stale', {
+              ...params,
+              turnId: 'turn-stale',
+            });
+            acceptedResponse = await emitServerRequest(
+              'mcpServer/elicitation/request',
+              'mcp-active',
+              params,
+            );
+            emitNotification('turn/completed', {
+              threadId: 'thread-mcp-elicitation',
+              turn: {
+                id: 'turn-mcp-elicitation',
+                items: [],
+                status: 'completed',
+                error: null,
+              },
+            });
+          }, 0);
+          return turnStartResponse('turn-mcp-elicitation');
+        },
+      }));
+
+      await collectChunks(runtime.query(createTurn('confirm MCP request')));
+
+      expect(serverRequestHandlers.has('mcpServer/elicitation/request')).toBe(true);
+      expect(staleResponse).toEqual({ action: 'cancel', content: null });
+      expect(acceptedResponse).toEqual({ action: 'accept', content: {} });
+      expect(askUser).toHaveBeenCalledTimes(1);
+    });
+
     it('subscribes to serverRequest/resolved notifications', async () => {
       const gen = runtime.query(createTurn());
       // Kick the generator to start execution

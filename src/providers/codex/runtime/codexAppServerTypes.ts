@@ -794,3 +794,19 @@ export interface UserInputRequest {
 export interface UserInputResponse {
   answers: Record<string, { answers: string[] }>;
 }
+
+// -- MCP elicitation (mcpServer/elicitation/request) -------------------------
+
+export interface McpElicitationRequest {
+  threadId: string;
+  turnId: string | null;
+  serverName: string;
+  mode: 'form' | 'openai/form' | 'url';
+  message: string;
+  requestedSchema?: unknown;
+}
+
+export interface McpElicitationResponse {
+  action: 'accept' | 'decline' | 'cancel';
+  content: Record<string, unknown> | null;
+}

@@ -186,6 +186,12 @@ export class CodexChatRuntime implements ChatRuntime {
   constructor(plugin: ProviderHost) {
     this.plugin = plugin;
     this.serverRequestRouter.setToolBlockedCallback(itemId => this.blockedToolIds.add(itemId));
+    this.serverRequestRouter.setActiveTurnValidator((threadId, turnId) =>
+      this.currentQueryThreadId === threadId
+      && this.currentTurnId === turnId
+      && !this.canceled
+      && !this.disposed
+    );
   }
 
   getCapabilities(): Readonly<ProviderCapabilities> {
@@ -870,6 +876,7 @@ export class CodexChatRuntime implements ChatRuntime {
   private teardownState(): void {
     this.cleanupActiveInputBundles();
     this.cancelMissedTurnCompletionRecovery();
+    this.serverRequestRouter.abortPendingAskUser();
     this.session.reset();
     this.launchSpec = null;
     this.runtimeContext = null;
@@ -1082,12 +1089,13 @@ export class CodexChatRuntime implements ChatRuntime {
       });
     }
 
-    // Server requests (approvals, ask-user, client-hosted dynamic tools)
+    // Server requests (approvals, ask-user, MCP elicitation, client-hosted dynamic tools)
     const requestMethods = [
       'item/commandExecution/requestApproval',
       'item/fileChange/requestApproval',
       'item/permissions/requestApproval',
       'item/tool/requestUserInput',
+      'mcpServer/elicitation/request',
       'item/tool/call',
     ];
 

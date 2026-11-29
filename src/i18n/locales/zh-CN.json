@@ -450,6 +450,13 @@
       "mode": "投递方式",
       "modeSteer": "插入正在进行的轮次",
       "modeInterrupt": "中断当前工作"
+    },
+    "mcpElicitation": {
+      "title": "MCP 确认",
+      "question": "MCP 服务器：{serverName}\n\n{message}",
+      "cancel": "取消",
+      "decline": "拒绝",
+      "allow": "允许"
     }
   },
   "settings": {

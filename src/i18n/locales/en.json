@@ -450,6 +450,13 @@
       "mode": "Delivery",
       "modeSteer": "Steer into running turn",
       "modeInterrupt": "Interrupt current work"
+    },
+    "mcpElicitation": {
+      "title": "MCP confirmation",
+      "question": "MCP server: {serverName}\n\n{message}",
+      "cancel": "Cancel",
+      "decline": "Decline",
+      "allow": "Allow"
     }
   },
   "settings": {

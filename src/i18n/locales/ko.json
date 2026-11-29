@@ -450,6 +450,13 @@
       "mode": "전달",
       "modeSteer": "실행 중인 턴에 추가",
       "modeInterrupt": "현재 작업 중단"
+    },
+    "mcpElicitation": {
+      "title": "MCP 확인",
+      "question": "MCP 서버: {serverName}\n\n{message}",
+      "cancel": "취소",
+      "decline": "거부",
+      "allow": "허용"
     }
   },
   "settings": {

@@ -450,6 +450,13 @@
       "mode": "配信",
       "modeSteer": "実行中のターンに追加",
       "modeInterrupt": "現在の作業を中断"
+    },
+    "mcpElicitation": {
+      "title": "MCP 確認",
+      "question": "MCP サーバー: {serverName}\n\n{message}",
+      "cancel": "キャンセル",
+      "decline": "拒否",
+      "allow": "許可"
     }
   },
   "settings": {

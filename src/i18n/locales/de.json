@@ -450,6 +450,13 @@
       "mode": "Zustellung",
       "modeSteer": "In laufende Runde einsteuern",
       "modeInterrupt": "Aktuelle Arbeit unterbrechen"
+    },
+    "mcpElicitation": {
+      "title": "MCP-Bestätigung",
+      "question": "MCP-Server: {serverName}\n\n{message}",
+      "cancel": "Abbrechen",
+      "decline": "Ablehnen",
+      "allow": "Zulassen"
     }
   },
   "settings": {

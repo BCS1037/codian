@@ -533,6 +533,138 @@ describe('CodexServerRequestRouter', () => {
   });
 
   // -----------------------------------------------------------------------
+  // MCP elicitation confirmation
+  // -----------------------------------------------------------------------
+
+  describe('MCP elicitation confirmation', () => {
+    const questionId = 'codex-mcp-elicitation-confirmation';
+    const requestId = 'elicitation-1';
+    const params = {
+      threadId: 't1',
+      turnId: 'turn1',
+      serverName: 'calendar',
+      mode: 'form',
+      message: 'Create this event?',
+      requestedSchema: { type: 'object', properties: {} },
+    };
+
+    beforeEach(() => {
+      router.setActiveTurnValidator((threadId, turnId) => threadId === 't1' && turnId === 'turn1');
+    });
+
+    it('asks explicitly and accepts only the selected empty-form confirmation', async () => {
+      mockAskUserCallback.mockResolvedValue({ [questionId]: 'accept' });
+
+      const result = await router.handleServerRequest(requestId, 'mcpServer/elicitation/request', params);
+
+      expect(mockAskUserCallback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          questions: [expect.objectContaining({
+            id: questionId,
+            header: 'calendar',
+            question: 'MCP server: calendar\n\nCreate this event?',
+            options: expect.arrayContaining([
+              expect.objectContaining({ value: 'cancel' }),
+              expect.objectContaining({ value: 'decline' }),
+              expect.objectContaining({ value: 'accept' }),
+            ]),
+          })],
+        }),
+        expect.any(AbortSignal),
+      );
+      expect(result).toEqual({ action: 'accept', content: {} });
+    });
+
+    it.each([
+      ['decline', { action: 'decline', content: null }],
+      ['cancel', { action: 'cancel', content: null }],
+      ['unknown', { action: 'cancel', content: null }],
+    ])('maps user choice %s safely', async (answer, expected) => {
+      mockAskUserCallback.mockResolvedValue({ [questionId]: answer });
+
+      await expect(router.handleServerRequest(requestId, 'mcpServer/elicitation/request', params))
+        .resolves.toEqual(expected);
+    });
+
+    it('cancels answers that are stale or not one exact scalar response', async () => {
+      let active = true;
+      router.setActiveTurnValidator(() => active);
+      let resolveAnswer!: (answer: Record<string, string | string[]> | null) => void;
+      mockAskUserCallback.mockImplementation(() => new Promise(resolve => { resolveAnswer = resolve; }));
+
+      const staleResult = router.handleServerRequest(requestId, 'mcpServer/elicitation/request', params);
+      await Promise.resolve();
+      active = false;
+      resolveAnswer({ [questionId]: 'accept' });
+      await expect(staleResult).resolves.toEqual({ action: 'cancel', content: null });
+
+      router.setActiveTurnValidator(() => true);
+      mockAskUserCallback.mockResolvedValueOnce({ [questionId]: ['accept'] });
+      const arrayResult = await router.handleServerRequest(requestId, 'mcpServer/elicitation/request', params);
+      mockAskUserCallback.mockResolvedValueOnce({
+        [questionId]: 'accept',
+        unexpected: 'accept',
+      });
+      const extraAnswerResult = await router.handleServerRequest(
+        requestId,
+        'mcpServer/elicitation/request',
+        params,
+      );
+
+      expect(arrayResult).toEqual({ action: 'cancel', content: null });
+      expect(extraAnswerResult).toEqual({ action: 'cancel', content: null });
+    });
+
+    it('declines URL mode and schemas that are not exactly empty confirmation forms', async () => {
+      const urlResult = await router.handleServerRequest(requestId, 'mcpServer/elicitation/request', {
+        ...params,
+        mode: 'url',
+      });
+      const schemaResult = await router.handleServerRequest(requestId, 'mcpServer/elicitation/request', {
+        ...params,
+        requestedSchema: { type: 'object', properties: { attendee: { type: 'string' } } },
+      });
+
+      expect(urlResult).toEqual({ action: 'decline', content: null });
+      expect(schemaResult).toEqual({ action: 'decline', content: null });
+      expect(mockAskUserCallback).not.toHaveBeenCalled();
+    });
+
+    it('cancels malformed or stale requests without showing a prompt', async () => {
+      const missingTurn = await router.handleServerRequest(requestId, 'mcpServer/elicitation/request', {
+        ...params,
+        turnId: null,
+      });
+      router.setActiveTurnValidator(() => false);
+      const staleTurn = await router.handleServerRequest(requestId, 'mcpServer/elicitation/request', params);
+      const missingRequestId = await router.handleServerRequest('mcpServer/elicitation/request', params);
+
+      expect(missingTurn).toEqual({ action: 'cancel', content: null });
+      expect(staleTurn).toEqual({ action: 'cancel', content: null });
+      expect(missingRequestId).toEqual({ action: 'cancel', content: null });
+      expect(mockAskUserCallback).not.toHaveBeenCalled();
+    });
+
+    it('cancels a request resolved while its prompt is still open', async () => {
+      let resolveAnswer!: (answer: Record<string, string> | null) => void;
+      let signal: AbortSignal | undefined;
+      mockAskUserCallback.mockImplementation((_input, requestSignal) => {
+        signal = requestSignal;
+        return new Promise(resolve => { resolveAnswer = resolve; });
+      });
+
+      const resultPromise = router.handleServerRequest(requestId, 'mcpServer/elicitation/request', params);
+      await Promise.resolve();
+      expect(signal).toBeDefined();
+      expect(router.abortPendingAskUser(requestId, 't1')).toBe(true);
+      expect(signal!.aborted).toBe(true);
+      resolveAnswer({ [questionId]: 'accept' });
+
+      await expect(resultPromise).resolves.toEqual({ action: 'cancel', content: null });
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // Dynamic tools
   // -----------------------------------------------------------------------
 
